@@ -54,6 +54,7 @@ flowchart LR
 - Per-account email alert preferences with SNS filters for incident-opened and incident-resolved events
 - One-time maintenance windows that suppress checks and incident creation while showing maintenance publicly
 - Custom public incident titles and updates without exposing internal failure diagnostics
+- Read-only guest dashboard at `/?guest`, using sample data generated in the browser with no API calls
 - GET and HEAD health checks with status and timeout expectations
 - Optional keep-alive pings that reuse the monitor schedule to keep sleeping APIs warm
 - `contains_text`, `json_path_exists`, and `json_path_equals` assertions
