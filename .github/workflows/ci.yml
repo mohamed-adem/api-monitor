@@ -34,6 +34,7 @@ jobs:
         run: |
           node --check server.js
           node --check public/app.js
+          node --check public/guest.js
       - name: Test local API and monitoring logic
         run: npm test
       - name: Test infrastructure

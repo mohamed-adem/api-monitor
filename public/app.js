@@ -5,6 +5,8 @@ let currentView = location.hash.replace('#', '') || 'overview';
 let selectedMonitorId = null;
 let loading = false;
 let publicRefreshTimer = null;
+// `/?guest` opens the dashboard on sample data. View changes keep the query string.
+const guest = new URLSearchParams(location.search).has('guest');
 
 // Keep the dashboard usable when an older cached index.html does not load
 // analytics.js before app.js. The external helper remains the canonical path,
@@ -53,6 +55,7 @@ async function load() {
     finally { setLoading(false); }
     return;
   }
+  if (guest) return showGuest();
   try {
     const response = await fetch('/api/config', { cache: 'no-store' });
     if (!response.ok) throw new Error('Configuration unavailable');
@@ -88,9 +91,39 @@ async function loadAwsState() {
   const [monitorPayload, incidentPayload, statusPagePayload, alertPayload] = await Promise.all([apiFetch('/api/monitors'), apiFetch('/api/incidents'), apiFetch('/api/status-page'), apiFetch('/api/alert-preferences')]);
   const rawMonitors = monitorPayload.items || [];
   const checksByMonitor = await Promise.all(rawMonitors.map(monitor => apiFetch(`/api/monitors/${monitor.monitorId}/checks`).then(payload => payload.items || [])));
-  const checks = checksByMonitor.flat().map(normalizeCheck).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  return normalizeState(rawMonitors, checksByMonitor.flat(), incidentPayload.items || [], statusPagePayload.item, alertPayload.item);
+}
+
+function normalizeState(rawMonitors, rawChecks, rawIncidents, statusPage, alertPreferences) {
+  const checks = rawChecks.map(normalizeCheck).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   const monitors = rawMonitors.map(monitor => normalizeMonitor(monitor, checks.filter(check => check.monitorId === monitor.monitorId)));
-  return { monitors, checks, incidents: (incidentPayload.items || []).map(normalizeIncident), statusPage: statusPagePayload.item || null, alertPreferences: alertPayload.item || null };
+  return { monitors, checks, incidents: rawIncidents.map(normalizeIncident), statusPage: statusPage || null, alertPreferences: alertPreferences || null };
+}
+
+function showGuest() {
+  const sample = PulseGuest.data();
+  config = { mode: 'guest' };
+  state = normalizeState(sample.monitors, sample.checks, sample.incidents, sample.statusPage, sample.alertPreferences);
+  document.body.classList.add('guest');
+  $('#profileName').textContent = 'Guest';
+  $('#profileSubtitle').textContent = 'Sample data';
+  $('#profileMenuEmail').textContent = 'GUEST VIEW';
+  $('#profileButton').classList.add('clickable');
+  $('#signOutButton').lastChild.textContent = ' Exit guest view';
+  $('#accountSignOut').textContent = 'Exit guest view';
+  $('.app-shell').inert = false;
+  $('.app-shell').classList.remove('hidden');
+  render();
+  // Saved settings stay visible but cannot be changed.
+  for (const form of ['#statusPageForm', '#alertPreferencesForm']) for (const field of $(form).elements) field.disabled = true;
+  setLoading(false);
+  finishBoot();
+}
+
+// Guests have no write controls. This also covers any control that is missed.
+function blockedForGuest() {
+  if (guest) showToast('Guest view is read-only. Sign in to make changes.');
+  return guest;
 }
 
 function showSample() {
@@ -202,8 +235,8 @@ function render() {
     $('#accountAuth').textContent = 'Amazon Cognito';
     $('#accountRegion').textContent = config.region || '—';
   } else {
-    $('#accountEmail').textContent = 'Local preview';
-    $('#accountAuth').textContent = 'Local mode';
+    $('#accountEmail').textContent = guest ? 'Guest' : 'Local preview';
+    $('#accountAuth').textContent = guest ? 'None · sample data' : 'Local mode';
     $('#accountRegion').textContent = '—';
   }
   renderView();
@@ -267,8 +300,9 @@ function renderStatusPageEditor() {
     share.innerHTML = '<div class="status-share-empty"><span>◎</span><p>Save your page to create a shareable link.</p></div>';
     return;
   }
-  const url = `${location.origin}/#status/${page.slug}`;
-  share.innerHTML = `<span class="publish-state ${page.published ? 'live' : ''}">${page.published ? '● Published' : '○ Unpublished'}</span><code>${escapeHtml(url)}</code><div class="share-actions"><a class="run-btn" href="#status/${escapeHtml(page.slug)}" target="_blank" rel="noopener">Open page</a><button class="run-btn" type="button" id="copyStatusLink">Copy link</button><button class="run-btn danger" type="button" id="deleteStatusPage">Delete</button></div>`;
+  const path = guest ? '/#demo' : `/#status/${page.slug}`;
+  const url = location.origin + path;
+  share.innerHTML = `<span class="publish-state ${page.published ? 'live' : ''}">${page.published ? '● Published' : '○ Unpublished'}</span><code>${escapeHtml(url)}</code><div class="share-actions"><a class="run-btn" href="${escapeHtml(path)}" target="_blank" rel="noopener">Open page</a><button class="run-btn" type="button" id="copyStatusLink">Copy link</button><button class="run-btn danger" type="button" id="deleteStatusPage">Delete</button></div>`;
   $('#copyStatusLink').onclick = async () => {
     try { await navigator.clipboard.writeText(url); showToast('Public link copied', 'success'); }
     catch { showToast('Could not copy automatically', 'error'); }
@@ -285,6 +319,7 @@ async function statusPageRequest(options) {
 }
 
 async function deleteStatusPage() {
+  if (blockedForGuest()) return;
   if (!confirm('Delete this public status page? Its shared link will stop working.')) return;
   try {
     await statusPageRequest({ method: 'DELETE' });
@@ -355,7 +390,7 @@ async function loadHistoricalAnalytics() {
   if (!monitorId) return;
   $('#historicalAnalytics').innerHTML = '<p class="empty-state">Loading persisted rollups…</p>';
   try {
-    const payload = config.mode === 'aws' ? await apiFetch(`/api/monitors/${monitorId}/analytics?window=${$('#analyticsWindow').value}`) : await fetch(`/api/monitors/${monitorId}/analytics?window=${$('#analyticsWindow').value}`).then(response => response.json());
+    const payload = guest ? PulseGuest.analytics(monitorId, $('#analyticsWindow').value) : config.mode === 'aws' ? await apiFetch(`/api/monitors/${monitorId}/analytics?window=${$('#analyticsWindow').value}`) : await fetch(`/api/monitors/${monitorId}/analytics?window=${$('#analyticsWindow').value}`).then(response => response.json());
     const summary = payload.summary || {};
     const maxChecks = Math.max(...(payload.points || []).map(point => point.totalChecks), 1);
     const bars = (payload.points || []).map(point => `<div class="aggregate-bar"><span style="height:${Math.max(6, point.totalChecks / maxChecks * 100)}%" title="${point.totalChecks} checks · ${point.averageLatencyMs}ms average"></span><small>${formatAggregateLabel(point.bucketStart, payload.window)}</small></div>`).join('');
@@ -376,6 +411,7 @@ function renderAlertPreferences() {
 }
 
 async function runCheck(button) {
+  if (blockedForGuest()) return;
   button.disabled = true;
   button.textContent = config.mode === 'aws' ? 'Queueing…' : 'Checking…';
   try {
@@ -422,6 +458,7 @@ function bindMonitorActions(root) {
 }
 
 function openMonitorForm(monitorId = null) {
+  if (blockedForGuest()) return;
   selectedMonitorId = monitorId;
   const form = $('#monitorForm');
   if (!form.elements.keepAlive) {
@@ -456,6 +493,7 @@ function openMonitorForm(monitorId = null) {
 function toLocalDateTime(value) { if (!value) return ''; const date = new Date(value); const offset = date.getTimezoneOffset() * 60000; return new Date(date - offset).toISOString().slice(0, 16); }
 
 function openIncidentUpdate(monitorId, incidentId) {
+  if (blockedForGuest()) return;
   const incident = state.incidents.find(item => item.id === incidentId);
   const form = $('#incidentUpdateForm');
   form.elements.monitorId.value = monitorId;
@@ -467,6 +505,7 @@ function openIncidentUpdate(monitorId, incidentId) {
 }
 
 async function toggleMonitor(monitorId) {
+  if (blockedForGuest()) return;
   const monitor = state.monitors.find(item => item.id === monitorId);
   if (!monitor) return;
   const enabled = monitor.status === 'paused';
@@ -479,6 +518,7 @@ async function toggleMonitor(monitorId) {
 }
 
 async function deleteMonitor(monitorId) {
+  if (blockedForGuest()) return;
   const monitor = state.monitors.find(item => item.id === monitorId);
   if (!monitor || !confirm(`Delete “${monitor.name}” and its check and incident history? This cannot be undone.`)) return;
   try {
@@ -656,6 +696,7 @@ $('#signUpPassword').oninput = () => {
 };
 function signOut() {
   closeMenus();
+  if (guest) return location.assign('/');
   if (config.mode === 'aws') {
     auth.clear();
     showAuth('signin', 'Signed out.');
@@ -712,6 +753,7 @@ window.onpopstate = () => {
 };
 $('#statusPageForm').onsubmit = async event => {
   event.preventDefault();
+  if (blockedForGuest()) return;
   const form = event.currentTarget;
   const monitorIds = [...form.querySelectorAll('input[name="monitorIds"]:checked')].map(input => input.value);
   const payload = { name: form.elements.name.value.trim(), slug: form.elements.slug.value.trim().toLowerCase(), monitorIds, published: form.elements.published.checked };
@@ -728,6 +770,7 @@ $('#statusPageForm').onsubmit = async event => {
 };
 $('#alertPreferencesForm').onsubmit = async event => {
   event.preventDefault();
+  if (blockedForGuest()) return;
   const form = event.currentTarget;
   const events = [...form.querySelectorAll('[name="events"]:checked')].map(input => input.value);
   if (!events.length) return showToast('Select at least one alert event', 'error');
@@ -742,6 +785,7 @@ $('#alertPreferencesForm').onsubmit = async event => {
   finally { button.disabled = false; button.textContent = 'Save alerts'; }
 };
 $('#removeAlertPreferences').onclick = async () => {
+  if (blockedForGuest()) return;
   if (!confirm('Remove this email alert subscription?')) return;
   try {
     if (config.mode === 'aws') await apiFetch('/api/alert-preferences', { method: 'DELETE' });
@@ -751,6 +795,7 @@ $('#removeAlertPreferences').onclick = async () => {
 };
 $('#incidentUpdateForm').onsubmit = async event => {
   event.preventDefault();
+  if (blockedForGuest()) return;
   const form = event.currentTarget;
   const payload = { publicTitle: form.elements.publicTitle.value, publicMessage: form.elements.publicMessage.value };
   const path = `/api/monitors/${form.elements.monitorId.value}/incidents/${form.elements.incidentId.value}`;
@@ -763,6 +808,7 @@ $('#incidentUpdateForm').onsubmit = async event => {
 };
 $('#monitorForm').onsubmit = async event => {
   event.preventDefault();
+  if (blockedForGuest()) return;
   const data = Object.fromEntries(new FormData(event.target));
   let assertionValue = data.assertionValue;
   if (data.assertionType === 'json_path_equals') { try { assertionValue = JSON.parse(data.assertionValue); } catch {} }

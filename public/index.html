@@ -21,6 +21,7 @@
     </aside>
     <main id="mainContent" aria-live="polite">
       <div class="mobile-brand"><div class="brand"><span class="brand-mark">✦</span><span>pulse</span></div><button class="profile mobile-profile" id="mobileProfileButton">Account</button></div>
+      <div class="guest-banner" id="guestBanner"><span><strong>Guest view</strong> · Sample data, read-only. Nothing here is live or saved.</span><a href="/#signin">Sign in</a></div>
       <header>
         <div><p class="eyebrow" id="pageEyebrow">MONITORING / OVERVIEW</p><h1 id="pageTitle">Good morning, <span id="greetingName">there</span> <span>✦</span></h1><p class="muted" id="pageDescription">Here's what's happening with your endpoints.</p></div>
         <div class="header-actions"><button class="primary" id="addBtn">＋ Add monitor</button></div>
@@ -56,7 +57,7 @@
 
   <main id="sample" class="public-status-screen hidden">
     <div class="public-status-wrap">
-      <div class="public-status-brand"><span class="brand-mark">✦</span><strong>pulse</strong><a class="primary" href="#signin">Sign in</a></div>
+      <div class="public-status-brand"><span class="brand-mark">✦</span><strong>pulse</strong><nav class="sample-actions" aria-label="Get started"><a class="run-btn" href="/#signin">Sign in</a><a class="primary" href="/?guest">Explore as guest</a></nav></div>
       <header class="public-status-header">
         <p class="eyebrow">SAMPLE DATA · SIMULATED CHECKS</p>
         <h1>Media Tracker API</h1>
@@ -82,12 +83,12 @@
       </section>
     </div>
   </main>
-  <div id="loadError" role="alert" class="hidden public-status-wrap"><p>Pulse couldn’t load your workspace.</p><a href="/">Try again</a> · <a href="#demo">View sample</a></div>
+  <div id="loadError" role="alert" class="hidden public-status-wrap"><p>Pulse couldn’t load your workspace.</p><a href="/">Try again</a> · <a href="/?guest">Explore as guest</a></div>
   <div class="auth-screen hidden" id="authScreen">
     <div class="auth-card">
       <div class="brand"><span class="brand-mark">✦</span><span>pulse</span></div>
       <p class="eyebrow">AWS-NATIVE API MONITORING</p>
-      <div id="signinPanel"><a class="auth-link" href="#demo">View sample status page</a><h2>Welcome back</h2><p class="muted">Sign in to see your monitors and incidents.</p><form id="signInForm"><label>Email<input id="signInEmail" name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button class="primary full">Sign in</button></form><div class="auth-links"><button class="auth-link" id="showSignup">Create an account</button><button class="auth-link" id="showForgot">Forgot password?</button></div></div>
+      <div id="signinPanel"><h2>Welcome back</h2><p class="muted">Sign in to see your monitors and incidents.</p><form id="signInForm"><label>Email<input id="signInEmail" name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button class="primary full">Sign in</button></form><a class="guest-link" href="/?guest">Explore as guest</a><p class="guest-hint">Sample data · No account needed</p><div class="auth-links"><button class="auth-link" id="showSignup">Create an account</button><button class="auth-link" id="showForgot">Forgot password?</button></div></div>
       <div id="signupPanel" class="hidden"><h2>Create your account</h2><p class="muted">Choose a password that meets every requirement below.</p><form id="signUpForm"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input id="signUpPassword" name="password" type="password" autocomplete="new-password" minlength="10" aria-describedby="passwordRequirements" required></label><div class="password-requirements" id="passwordRequirements" aria-live="polite"><strong>Password requirements</strong><ul><li data-password-rule="length"><span>○</span> At least 10 characters</li><li data-password-rule="uppercase"><span>○</span> One uppercase letter</li><li data-password-rule="lowercase"><span>○</span> One lowercase letter</li><li data-password-rule="number"><span>○</span> One number</li></ul></div><button class="primary full" id="signUpSubmit" disabled>Create account</button></form><button class="auth-link" id="showSignin">Already have an account?</button></div>
       <div id="confirmPanel" class="hidden"><h2>Confirm your email</h2><p class="muted">We sent a code to <strong id="confirmEmail"></strong>.</p><form id="confirmForm"><label>Confirmation code<input name="code" inputmode="numeric" autocomplete="one-time-code" required></label><button class="primary full">Confirm account</button></form><button class="auth-link" id="backToSignin">Back to sign in</button></div>
       <div id="forgotPanel" class="hidden"><h2>Reset your password</h2><p class="muted">Enter your account email and we’ll send a verification code.</p><form id="forgotForm"><label>Email<input name="email" type="email" autocomplete="username" required></label><button class="primary full">Send reset code</button></form><button class="auth-link" data-auth-view="signin">Back to sign in</button></div>
@@ -101,6 +102,7 @@
   <div class="modal hidden" id="incidentUpdateModal"><div class="modal-card"><button class="modal-close" id="incidentUpdateClose" aria-label="Close">×</button><p class="eyebrow">PUBLIC INCIDENT UPDATE</p><h2>What should customers see?</h2><p class="muted">This replaces the generic message on your public status page. Internal failure details stay private.</p><form id="incidentUpdateForm"><input type="hidden" name="monitorId"><input type="hidden" name="incidentId"><label>Public title<input name="publicTitle" maxlength="100" placeholder="Service interruption"></label><label>Public message<textarea name="publicMessage" maxlength="500" rows="5" placeholder="We are investigating and will share another update shortly."></textarea></label><button class="primary full">Publish update</button></form></div></div>
   <div class="toast hidden" id="toast"></div>
   <script src="/analytics.js"></script>
+  <script src="/guest.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
