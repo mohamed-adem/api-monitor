@@ -66,7 +66,7 @@ export function validateMonitorInput(input: Record<string, unknown>) {
     if (!['contains_text', 'json_path_exists', 'json_path_equals'].includes(assertion.type)) throw new Error(`Unsupported assertion type: ${String(assertion.type)}`);
     if ('path' in assertion && (typeof assertion.path !== 'string' || !assertion.path.startsWith('$.'))) throw new Error('JSON assertion paths must start with $.');
   }
-  return { name: input.name.trim(), url: url.toString(), method: method as 'GET' | 'HEAD', expectedStatus, timeoutMs, intervalMinutes, assertions: assertions as Assertion[], maintenanceWindow: validateMaintenanceWindow(input.maintenanceWindow) };
+  return { name: input.name.trim(), url: url.toString(), method: method as 'GET' | 'HEAD', expectedStatus, timeoutMs, intervalMinutes, keepAlive: input.keepAlive === true, assertions: assertions as Assertion[], maintenanceWindow: validateMaintenanceWindow(input.maintenanceWindow) };
 }
 
 export function validateAlertPreferenceInput(input: Record<string, unknown>) {

@@ -46,9 +46,9 @@ export async function handler(event: APIGatewayProxyEventV2WithJWTAuthorizer): P
       const result = await db.send(new GetCommand({ TableName: statusPagesTable, Key: { pageKey: `SLUG#${slug}` } }));
       const page = result.Item as (StatusPage & { ownerId: string }) | undefined;
       if (!page?.published) return response(404, { error: 'Status page not found' });
-      const monitorResult = await db.send(new BatchGetCommand({ RequestItems: { [monitorsTable]: { Keys: page.monitorIds.map(monitorId => ({ userId: page.ownerId, monitorId })), ProjectionExpression: 'monitorId, #name, #status, enabled, lastCheckedAt, lastLatencyMs', ExpressionAttributeNames: { '#name': 'name', '#status': 'status' } } } }));
+      const monitorResult = await db.send(new BatchGetCommand({ RequestItems: { [monitorsTable]: { Keys: page.monitorIds.map(monitorId => ({ userId: page.ownerId, monitorId })), ProjectionExpression: 'monitorId, #name, #status, enabled, intervalMinutes, lastCheckedAt, lastLatencyMs', ExpressionAttributeNames: { '#name': 'name', '#status': 'status' } } } }));
       const monitorItems = monitorResult.Responses?.[monitorsTable] || [];
-      const monitors = page.monitorIds.map(id => monitorItems.find(item => item.monitorId === id)).filter(Boolean).map(item => ({ monitorId: item!.monitorId, name: item!.name, status: item!.enabled === false ? 'MAINTENANCE' : item!.status, lastCheckedAt: item!.lastCheckedAt, lastLatencyMs: item!.lastLatencyMs }));
+      const monitors = page.monitorIds.map(id => monitorItems.find(item => item.monitorId === id)).filter(Boolean).map(item => ({ monitorId: item!.monitorId, name: item!.name, status: item!.enabled === false ? 'MAINTENANCE' : item!.status, intervalMinutes: item!.intervalMinutes, lastCheckedAt: item!.lastCheckedAt, lastLatencyMs: item!.lastLatencyMs }));
       const queryIncidents = (status: string) => db.send(new QueryCommand({ TableName: incidentsTable, IndexName: 'UserStatusIndex', KeyConditionExpression: 'userStatus = :status', ExpressionAttributeValues: { ':status': `${page.ownerId}#${status}` }, ScanIndexForward: false, Limit: 25 }));
       const [openIncidentResult, resolvedIncidentResult] = await Promise.all([queryIncidents('OPEN'), queryIncidents('RESOLVED')]);
       const monitorIds = new Set(page.monitorIds);

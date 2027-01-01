@@ -6,6 +6,30 @@ let selectedMonitorId = null;
 let loading = false;
 let publicRefreshTimer = null;
 
+// Keep the dashboard usable when an older cached index.html does not load
+// analytics.js before app.js. The external helper remains the canonical path,
+// while this fallback prevents one stale asset from breaking every view.
+const summarizeChecks = globalThis.PulseAnalytics?.summarizeChecks || function summarizeChecksFallback(checks) {
+  const observed = (checks || []).filter(check => typeof check.ok === 'boolean');
+  const chronological = [...observed].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  const latencies = observed.map(check => Number(check.latency)).filter(Number.isFinite).sort((a, b) => a - b);
+  const failures = observed.filter(check => !check.ok).length;
+  const percentile = value => latencies.length ? latencies[Math.min(latencies.length - 1, Math.max(0, Math.ceil(latencies.length * value) - 1))] : null;
+  let stateChanges = 0;
+  for (let index = 1; index < chronological.length; index += 1) {
+    if (chronological[index].ok !== chronological[index - 1].ok) stateChanges += 1;
+  }
+  const failureRate = observed.length ? failures / observed.length * 100 : null;
+  let label = 'Gathering data';
+  if (observed.length >= 5) {
+    if (stateChanges >= 3) label = 'Flaky';
+    else if (failureRate >= 25) label = 'Needs attention';
+    else if (failures > 0) label = 'Mostly stable';
+    else label = 'Stable';
+  }
+  return { sampleSize: observed.length, failures, failureRate, stateChanges, p50: percentile(0.5), p95: percentile(0.95), label };
+};
+
 const auth = {
   get accessToken() { return sessionStorage.getItem('pulseAccessToken'); },
   get refreshToken() { return sessionStorage.getItem('pulseRefreshToken'); },
@@ -22,18 +46,24 @@ const auth = {
 
 async function load() {
   setLoading(true);
-  config = await fetch('/api/config', { cache: 'no-store' }).then(response => response.ok ? response.json() : ({ mode: 'local' })).catch(() => ({ mode: 'local' }));
+  if (location.hash === '#demo') return showSample();
   const publicSlug = getPublicStatusSlug();
   if (publicSlug) {
     try { await loadPublicStatusPage(publicSlug); }
     finally { setLoading(false); }
     return;
   }
-  if (config.mode === 'aws' && !auth.accessToken) { setLoading(false); return showAuth('signin'); }
   try {
+    const response = await fetch('/api/config', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Configuration unavailable');
+    config = await response.json();
+    if (config.mode === 'aws' && !auth.accessToken) {
+      return location.hash ? showAuth('signin') : showSample();
+    }
     state = config.mode === 'aws' ? await loadAwsState() : await fetch('/api/summary').then(response => response.json());
     $('#authScreen').classList.add('hidden');
     $('#publicStatusScreen').classList.add('hidden');
+    $('.app-shell').inert = false;
     $('.app-shell').classList.remove('hidden');
     render();
     clearGlobalMessage();
@@ -42,6 +72,11 @@ async function load() {
     if (error.status === 401) {
       auth.clear();
       return showAuth('signin', 'Your session expired. Sign in again.');
+    }
+    if ($('.app-shell').inert) {
+      $('#authScreen').classList.add('hidden');
+      $('#loadError').classList.remove('hidden');
+      return finishBoot();
     }
     showGlobalMessage(error.message || 'Could not load Pulse. Try refreshing.', 'error');
   } finally {
@@ -56,6 +91,12 @@ async function loadAwsState() {
   const checks = checksByMonitor.flat().map(normalizeCheck).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   const monitors = rawMonitors.map(monitor => normalizeMonitor(monitor, checks.filter(check => check.monitorId === monitor.monitorId)));
   return { monitors, checks, incidents: (incidentPayload.items || []).map(normalizeIncident), statusPage: statusPagePayload.item || null, alertPreferences: alertPayload.item || null };
+}
+
+function showSample() {
+  setLoading(false);
+  $('#sample').classList.remove('hidden');
+  finishBoot();
 }
 
 function getPublicStatusSlug() {
@@ -77,9 +118,20 @@ async function loadPublicStatusPage(slug) {
     const incidents = page.incidents || [];
     const ongoing = incidents.filter(item => String(item.status).toUpperCase() === 'OPEN');
     const recovered = incidents.filter(item => String(item.status).toUpperCase() === 'RESOLVED').slice(0, 5);
-    const overall = monitors.some(item => ['DOWN', 'DEGRADED'].includes(String(item.status).toUpperCase())) ? 'Some systems are experiencing issues' : monitors.some(item => String(item.status).toUpperCase() === 'MAINTENANCE') ? 'Scheduled maintenance in progress' : 'All systems operational';
-    const healthy = !overall.includes('issues');
-    $('#publicStatusContent').innerHTML = `<header class="public-status-header"><p class="eyebrow">SERVICE STATUS</p><h1>${escapeHtml(page.name)}</h1><p class="muted">Live health for ${monitors.length} ${monitors.length === 1 ? 'service' : 'services'}.</p></header><section class="public-overall ${healthy ? 'healthy' : 'issue'}"><span>${healthy ? '✓' : '!'}</span><div><strong>${overall}</strong><small>Updated ${formatTime(page.generatedAt)}</small></div></section><section class="public-service-list">${monitors.length ? monitors.map(item => { const status = String(item.status || 'PENDING').toLowerCase(); const okay = status === 'up'; return `<article><div><strong>${escapeHtml(item.name)}</strong><small>${item.lastCheckedAt ? `Checked ${formatTime(item.lastCheckedAt)}` : 'Awaiting first check'}${Number.isFinite(item.lastLatencyMs) ? ` · ${item.lastLatencyMs}ms` : ''}</small></div><span class="public-badge ${okay ? 'up' : status}">${escapeHtml(monitorStatusLabel(status))}</span></article>`; }).join('') : '<div class="empty-state roomy">No services are currently listed.</div>'}</section><section class="public-incidents"><h2>Ongoing incidents</h2>${ongoing.length ? ongoing.map(incident => publicIncidentRow(incident, monitors, false)).join('') : '<p class="public-clear">✓ No ongoing incidents</p>'}</section>${recovered.length ? `<section class="public-incidents public-history"><h2>Recent recoveries</h2>${recovered.map(incident => publicIncidentRow(incident, monitors, true)).join('')}</section>` : ''}`;
+    const now = Date.parse(page.generatedAt);
+    for (const monitor of monitors) {
+      if (monitor.status === 'MAINTENANCE') continue;
+      const age = now - Date.parse(monitor.lastCheckedAt);
+      if (!Number.isFinite(age)) monitor.status = 'PENDING';
+      else if (age > (2 * (monitor.intervalMinutes || 5) + 1) * 60000) monitor.status = 'STALE';
+    }
+    const healthy = monitors.length > 0 && !ongoing.length && monitors.every(item => item.status === 'UP');
+    const overall = healthy ? 'All systems operational'
+      : monitors.some(item => item.status === 'STALE') ? 'Check results are stale'
+      : ongoing.length || monitors.some(item => ['DOWN', 'DEGRADED'].includes(item.status)) ? 'Some systems are experiencing issues'
+      : monitors.some(item => item.status === 'MAINTENANCE') ? 'Maintenance in progress'
+      : 'Awaiting check results';
+    $('#publicStatusContent').innerHTML = `<header class="public-status-header"><p class="eyebrow">SERVICE STATUS</p><h1>${escapeHtml(page.name)}</h1><p class="muted">Latest results for ${monitors.length} ${monitors.length === 1 ? 'service' : 'services'}.</p></header><section class="public-overall ${healthy ? 'healthy' : 'issue'}"><span>${healthy ? '✓' : '!'}</span><div><strong>${overall}</strong><small>Updated ${formatTime(page.generatedAt)}</small></div></section><section class="public-service-list">${monitors.length ? monitors.map(item => { const status = String(item.status || 'PENDING').toLowerCase(); const okay = status === 'up'; return `<article><div><strong>${escapeHtml(item.name)}</strong><small>${item.lastCheckedAt ? `Checked ${formatTime(item.lastCheckedAt)}` : 'Awaiting first check'}${Number.isFinite(item.lastLatencyMs) ? ` · ${item.lastLatencyMs}ms` : ''}</small></div><span class="public-badge ${okay ? 'up' : status}">${escapeHtml(monitorStatusLabel(status))}</span></article>`; }).join('') : '<div class="empty-state roomy">No services are currently listed.</div>'}</section><section class="public-incidents"><h2>Ongoing incidents</h2>${ongoing.length ? ongoing.map(incident => publicIncidentRow(incident, monitors, false)).join('') : '<p class="public-clear">✓ No ongoing incidents</p>'}</section>${recovered.length ? `<section class="public-incidents public-history"><h2>Recent recoveries</h2>${recovered.map(incident => publicIncidentRow(incident, monitors, true)).join('')}</section>` : ''}`;
     publicRefreshTimer = setTimeout(() => loadPublicStatusPage(slug), 60_000);
   } catch (error) {
     $('#publicStatusContent').innerHTML = `<section class="public-not-found"><span>◎</span><h1>Status page unavailable</h1><p>${escapeHtml(error.message)}</p><a href="/">Return to Pulse</a></section>`;
@@ -139,10 +191,9 @@ function render() {
   $('#openText').textContent = open;
   $('#checksText').textContent = completedChecks.length || '—';
   $('#uptimeText').textContent = measured.length ? `${(measured.reduce((total, monitor) => total + monitor.uptime, 0) / measured.length).toFixed(2)}%` : '—';
-  $('#systemText').textContent = monitors.some(monitor => monitor.status === 'down') ? 'Action needed' : monitors.some(monitor => monitor.status === 'degraded') ? 'Degraded' : 'Operational';
+  $('#systemText').textContent = !monitors.length || monitors.every(m => ['pending', 'paused'].includes(m.status)) ? 'No active results' : monitors.some(monitor => monitor.status === 'down') ? 'Action needed' : monitors.some(monitor => monitor.status === 'degraded') ? 'Degraded' : 'Operational';
   const email = sessionStorage.getItem('pulseEmail');
   if (config.mode === 'aws') {
-    $('#greetingName').textContent = email ? email.split('@')[0] : 'there';
     $('#profileName').textContent = email || 'Pulse user';
     $('#profileSubtitle').textContent = 'Account';
     $('#profileMenuEmail').textContent = email || 'PULSE ACCOUNT';
@@ -244,7 +295,7 @@ async function deleteStatusPage() {
 }
 
 function monitorStatusLabel(status) {
-  return ({ up: 'Operational', pending: 'Not checked', down: 'Down', degraded: 'Degraded', paused: 'Paused', maintenance: 'Maintenance' })[status] || status;
+  return ({ up: 'Operational', stale: 'Stale', pending: 'Not checked', down: 'Down', degraded: 'Degraded', paused: 'Paused', maintenance: 'Maintenance' })[status] || status;
 }
 
 function monitorRow(monitor, management = false) {
@@ -281,7 +332,7 @@ function renderIncidentHistory() {
 }
 
 function analyticsFor(monitorId) {
-  return PulseAnalytics.summarizeChecks(state.checks.filter(check => check.monitorId === monitorId));
+  return summarizeChecks(state.checks.filter(check => check.monitorId === monitorId));
 }
 
 function renderReliabilityInsights() {
@@ -373,6 +424,12 @@ function bindMonitorActions(root) {
 function openMonitorForm(monitorId = null) {
   selectedMonitorId = monitorId;
   const form = $('#monitorForm');
+  if (!form.elements.keepAlive) {
+    const label = document.createElement('label');
+    label.className = 'switch-row';
+    label.innerHTML = '<input name="keepAlive" type="checkbox"><span><strong>Keep this API warm</strong><small>Ping it on this schedule to reduce cold starts on hosts that sleep.</small></span>';
+    form.insertBefore(label, form.querySelector('.assertion-box'));
+  }
   form.reset();
   const monitor = state.monitors.find(item => item.id === monitorId);
   $('#monitorModalEyebrow').textContent = monitor ? 'EDIT MONITOR' : 'NEW MONITOR';
@@ -490,9 +547,13 @@ async function cognito(operation, input) {
 
 function showAuth(view, message = '') {
   finishBoot();
+  $('.app-shell').inert = true;
+  $('.app-shell').classList.add('hidden');
+  document.querySelectorAll('.modal').forEach(modal => modal.classList.add('hidden'));
   $('#authScreen').classList.remove('hidden');
   for (const panel of ['signin', 'signup', 'confirm', 'forgot', 'reset']) $(`#${panel}Panel`).classList.toggle('hidden', panel !== view);
   $('#authMessage').textContent = message;
+  $(`#${view}Panel input`).focus();
 }
 
 function updatePasswordRequirements() {
@@ -646,7 +707,7 @@ $('#checkStatusFilter').onchange = renderCheckRuns;
 $('#incidentStatusFilter').onchange = renderIncidentHistory;
 $('#loadAnalytics').onclick = loadHistoricalAnalytics;
 window.onpopstate = () => {
-  if (getPublicStatusSlug()) return location.reload();
+  if (getPublicStatusSlug() || ['#signin', '#demo'].includes(location.hash) || $('.app-shell').inert) return location.reload();
   navigate(location.hash.replace('#', '') || 'overview', { fromHistory: true });
 };
 $('#statusPageForm').onsubmit = async event => {
@@ -710,7 +771,7 @@ $('#monitorForm').onsubmit = async event => {
   const hasMaintenance = data.maintenanceStartsAt || data.maintenanceEndsAt || data.maintenanceReason;
   if (hasMaintenance && (!data.maintenanceStartsAt || !data.maintenanceEndsAt)) return showToast('Choose both maintenance start and end times', 'error');
   const maintenanceWindow = hasMaintenance ? { startsAt: new Date(data.maintenanceStartsAt).toISOString(), endsAt: new Date(data.maintenanceEndsAt).toISOString(), reason: data.maintenanceReason || 'Scheduled maintenance' } : null;
-  const payload = { ...data, assertions: assertion ? [assertion] : [], maintenanceWindow };
+  const payload = { ...data, keepAlive: data.keepAlive === 'on', assertions: assertion ? [assertion] : [], maintenanceWindow };
   for (const field of ['monitorId', 'assertionType', 'assertionPath', 'assertionValue', 'maintenanceStartsAt', 'maintenanceEndsAt', 'maintenanceReason']) delete payload[field];
   try {
     if (monitorId) await requestMonitor(monitorId, { method: 'PATCH', body: JSON.stringify(payload) });
