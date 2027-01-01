@@ -63,3 +63,4 @@
 .monitor-name small { overflow-wrap:anywhere }
 .monitor-metric small { white-space:nowrap }
 .data-table { overflow-x:auto }
+.monitor-icon { flex-shrink:0 }

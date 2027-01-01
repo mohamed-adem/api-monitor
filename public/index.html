@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Pulse monitors API health, latency, response contracts, and incidents.">
   <title>Pulse · API Monitor</title>
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/styles.css?v=d2af3ac1">
 </head>
 <body class="booting">
   <div class="boot-screen" id="bootScreen" role="status" aria-label="Loading Pulse"><div class="boot-brand"><span class="brand-mark">✦</span><strong>pulse</strong></div><span class="boot-spinner" aria-hidden="true"></span></div>
@@ -101,8 +101,8 @@
   <div class="modal hidden" id="detailModal"><div class="modal-card detail-card"><button class="modal-close" id="detailClose">×</button><div id="detailContent"></div></div></div>
   <div class="modal hidden" id="incidentUpdateModal"><div class="modal-card"><button class="modal-close" id="incidentUpdateClose" aria-label="Close">×</button><p class="eyebrow">PUBLIC INCIDENT UPDATE</p><h2>What should customers see?</h2><p class="muted">This replaces the generic message on your public status page. Internal failure details stay private.</p><form id="incidentUpdateForm"><input type="hidden" name="monitorId"><input type="hidden" name="incidentId"><label>Public title<input name="publicTitle" maxlength="100" placeholder="Service interruption"></label><label>Public message<textarea name="publicMessage" maxlength="500" rows="5" placeholder="We are investigating and will share another update shortly."></textarea></label><button class="primary full">Publish update</button></form></div></div>
   <div class="toast hidden" id="toast"></div>
-  <script src="/analytics.js"></script>
-  <script src="/guest.js"></script>
-  <script src="/app.js"></script>
+  <script src="/analytics.js?v=07ca8341"></script>
+  <script src="/guest.js?v=02d31c2f"></script>
+  <script src="/app.js?v=fb1e669e"></script>
 </body>
 </html>
