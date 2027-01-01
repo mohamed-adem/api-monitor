@@ -45,3 +45,7 @@ test('preserves an explicitly disabled monitoring scheduler', () => {
   makeTemplate({ schedulerState: 'DISABLED' }).hasResourceProperties('AWS::Scheduler::Schedule', { State: 'DISABLED' });
   makeTemplate().hasResourceProperties('AWS::Scheduler::Schedule', { State: 'ENABLED' });
 });
+
+test('makes browsers revalidate web assets after a deployment', () => {
+  makeTemplate().hasResourceProperties('Custom::CDKBucketDeployment', { SystemMetadata: { 'cache-control': 'no-cache' } });
+});

@@ -284,6 +284,8 @@ export class ApiMonitorStack extends cdk.Stack {
     new s3deploy.BucketDeployment(this, 'DeployWebAssets', {
       sources: [s3deploy.Source.asset(path.join(__dirname, '../../public'))],
       destinationBucket: webBucket,
+      // Filenames are not versioned. Revalidate so a cached page never runs with newer scripts.
+      cacheControl: [s3deploy.CacheControl.noCache()],
       distribution,
       distributionPaths: ['/*']
     });
