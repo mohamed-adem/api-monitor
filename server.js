@@ -62,7 +62,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/api/monitors' && req.method === 'POST') {
     const input = await body(req);
     const assertions = Array.isArray(input.assertions) ? input.assertions.filter(item => item && item.type) : [];
-    const monitor = { id: `mon_${randomUUID().slice(0, 8)}`, name: input.name || 'Untitled monitor', url: input.url, method: input.method || 'GET', expectedStatus: Number(input.expectedStatus || 200), timeoutMs: Number(input.timeoutMs || 3000), intervalMinutes: Number(input.intervalMinutes || 5), assertions, maintenanceWindow: input.maintenanceWindow || undefined, enabled: true, status: 'pending', uptime: 0, p95: 0, failureStreak: 0, lastChecked: 'Not checked yet', region: 'us-west-2', color: 'green' };
+    const monitor = { id: `mon_${randomUUID().slice(0, 8)}`, name: input.name || 'Untitled monitor', url: input.url, method: input.method || 'GET', expectedStatus: Number(input.expectedStatus || 200), timeoutMs: Number(input.timeoutMs || 3000), intervalMinutes: Number(input.intervalMinutes || 5), keepAlive: input.keepAlive === true, assertions, maintenanceWindow: input.maintenanceWindow || undefined, enabled: true, status: 'pending', uptime: 0, p95: 0, failureStreak: 0, lastChecked: 'Not checked yet', region: 'us-west-2', color: 'green' };
     db.monitors.unshift(monitor); save(db); return json(res, 201, monitor);
   }
   const monitorMatch = url.pathname.match(/^\/api\/monitors\/([^/]+)$/);
@@ -72,6 +72,7 @@ const server = http.createServer(async (req, res) => {
     const input = await body(req);
     for (const field of ['name', 'url', 'method']) if (input[field] !== undefined) monitor[field] = input[field];
     for (const field of ['expectedStatus', 'timeoutMs', 'intervalMinutes']) if (input[field] !== undefined) monitor[field] = Number(input[field]);
+    if (input.keepAlive !== undefined) monitor.keepAlive = input.keepAlive === true;
     if (Array.isArray(input.assertions)) monitor.assertions = input.assertions.filter(item => item && item.type);
     if (input.maintenanceWindow !== undefined) monitor.maintenanceWindow = input.maintenanceWindow || undefined;
     if (input.enabled !== undefined) {

@@ -31,11 +31,14 @@ function assertionsPass(assertions: Assertion[], bodyText: string): { ok: boolea
 }
 
 async function performCheck(monitor: Monitor): Promise<CheckResult> {
-  await assertPublicDestination(monitor.url);
   const started = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), monitor.timeoutMs);
   try {
+    await Promise.race([
+      assertPublicDestination(monitor.url),
+      new Promise<never>((_, reject) => controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true }))
+    ]);
     const response = await fetch(monitor.url, { method: monitor.method, signal: controller.signal, redirect: 'manual', headers: { 'user-agent': 'Pulse-API-Monitor/0.1' } });
     const declaredLength = Number(response.headers.get('content-length') || 0);
     if (declaredLength > 1_000_000) return { ok: false, statusCode: response.status, latencyMs: Date.now() - started, reason: 'Response exceeded 1 MB limit' };
@@ -51,12 +54,12 @@ async function performCheck(monitor: Monitor): Promise<CheckResult> {
 
 async function processJob(job: CheckJob): Promise<void> {
   const checkKey = { monitorId: job.monitorId, checkedAt: `${job.requestedAt}#${job.jobId}` };
-  const existingCheck = await db.send(new GetCommand({ TableName: checksTable, Key: checkKey }));
+  const existingCheck = await db.send(new GetCommand({ ConsistentRead: true, TableName: checksTable, Key: checkKey }));
   if (existingCheck.Item) {
     if (existingCheck.Item.notification && !existingCheck.Item.notificationSent) await deliverNotification(checkKey, existingCheck.Item.notification as Notification);
     return;
   }
-  const monitorResult = await db.send(new GetCommand({ TableName: monitorsTable, Key: { userId: job.userId, monitorId: job.monitorId } }));
+  const monitorResult = await db.send(new GetCommand({ ConsistentRead: true, TableName: monitorsTable, Key: { userId: job.userId, monitorId: job.monitorId } }));
   const monitor = monitorResult.Item as Monitor | undefined;
   if (!monitor || !monitor.enabled) return;
   if (monitor.maintenanceWindow && Date.now() >= Date.parse(monitor.maintenanceWindow.startsAt) && Date.now() < Date.parse(monitor.maintenanceWindow.endsAt)) return;
@@ -98,8 +101,11 @@ async function processJob(job: CheckJob): Promise<void> {
   try { await db.send(new TransactWriteCommand({ TransactItems: transaction })); }
   catch (error) {
     if (error instanceof Error && error.name === 'TransactionCanceledException') {
-      const duplicate = await db.send(new GetCommand({ TableName: checksTable, Key: checkKey }));
-      if (duplicate.Item) return;
+      const duplicate = await db.send(new GetCommand({ ConsistentRead: true, TableName: checksTable, Key: checkKey }));
+      if (duplicate.Item) {
+        if (duplicate.Item.notification && !duplicate.Item.notificationSent) await deliverNotification(checkKey, duplicate.Item.notification);
+        return;
+      }
     }
     throw error;
   }
@@ -109,11 +115,29 @@ async function processJob(job: CheckJob): Promise<void> {
 
 interface Notification { eventType: 'incident_opened' | 'incident_resolved'; userId: string; subject: string; message: string }
 async function deliverNotification(checkKey: { monitorId: string; checkedAt: string }, notification: Notification): Promise<void> {
-  await sns.send(new PublishCommand({ TopicArn: alertTopicArn, Subject: notification.subject, Message: notification.message, MessageAttributes: {
+  // Longer than a worker invocation, shorter than the queue visibility timeout.
+  // A crash after SNS accepts the message can still cause a repeat with the same ID.
+  const now = Date.now();
+  const notificationId = checkKey.checkedAt.split('#')[1];
+  try {
+    await db.send(new UpdateCommand({
+      TableName: checksTable, Key: checkKey,
+      UpdateExpression: 'SET notificationLeaseUntil = :until',
+      ConditionExpression: 'notificationSent = :pending AND (attribute_not_exists(notificationLeaseUntil) OR notificationLeaseUntil <= :now)',
+      ExpressionAttributeValues: { ':pending': false, ':now': now, ':until': now + 60_000 }
+    }));
+  } catch (error) {
+    if (!(error instanceof Error) || error.name !== 'ConditionalCheckFailedException') throw error;
+    const current = await db.send(new GetCommand({ ConsistentRead: true, TableName: checksTable, Key: checkKey }));
+    if (!current.Item || current.Item.notificationSent) return;
+    throw error; // Keep the pending notification retryable.
+  }
+  await sns.send(new PublishCommand({ TopicArn: alertTopicArn, Subject: notification.subject.replace(/[\r\n]/g, ' ').slice(0, 99), Message: `${notification.message}\nAlert ID: ${notificationId}`, MessageAttributes: {
+    notificationId: { DataType: 'String', StringValue: notificationId },
     userId: { DataType: 'String', StringValue: notification.userId },
     eventType: { DataType: 'String', StringValue: notification.eventType }
   } }));
-  await db.send(new UpdateCommand({ TableName: checksTable, Key: checkKey, UpdateExpression: 'SET notificationSent = :sent, notificationSentAt = :sentAt', ExpressionAttributeValues: { ':sent': true, ':sentAt': new Date().toISOString() } }));
+  await db.send(new UpdateCommand({ TableName: checksTable, Key: checkKey, UpdateExpression: 'SET notificationSent = :sent, notificationSentAt = :sentAt REMOVE notificationLeaseUntil', ConditionExpression: 'notificationLeaseUntil = :until', ExpressionAttributeValues: { ':until': now + 60_000, ':sent': true, ':sentAt': new Date().toISOString() } }));
 }
 
 export async function handler(event: SQSEvent): Promise<SQSBatchResponse> {

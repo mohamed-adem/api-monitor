@@ -18,6 +18,7 @@ export interface Monitor {
   expectedStatus: number;
   timeoutMs: number;
   intervalMinutes: number;
+  keepAlive: boolean;
   assertions: Assertion[];
   enabled: boolean;
   status: 'PENDING' | 'UP' | 'DEGRADED' | 'DOWN' | 'MAINTENANCE';

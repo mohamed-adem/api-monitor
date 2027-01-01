@@ -55,6 +55,7 @@ flowchart LR
 - One-time maintenance windows that suppress checks and incident creation while showing maintenance publicly
 - Custom public incident titles and updates without exposing internal failure diagnostics
 - GET and HEAD health checks with status and timeout expectations
+- Optional keep-alive pings that reuse the monitor schedule to keep sleeping APIs warm
 - `contains_text`, `json_path_exists`, and `json_path_equals` assertions
 - DNS and IP checks that reject local, private, link-local, and reserved targets
 - Two consecutive failures before an incident opens

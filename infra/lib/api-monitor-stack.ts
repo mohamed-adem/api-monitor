@@ -169,6 +169,7 @@ export class ApiMonitorStack extends cdk.Stack {
 
     const worker = new nodejs.NodejsFunction(this, 'CheckWorker', {
       ...functionDefaults,
+      timeout: cdk.Duration.seconds(45),
       entry: path.join(__dirname, '../src/functions/worker.ts'),
       handler: 'handler',
       logGroup: new logs.LogGroup(this, 'CheckWorkerLogs', { retention: logs.RetentionDays.ONE_WEEK, removalPolicy: cdk.RemovalPolicy.DESTROY }),
@@ -181,7 +182,7 @@ export class ApiMonitorStack extends cdk.Stack {
     aggregates.grantReadWriteData(worker);
     alerts.grantPublish(worker);
     worker.addToRolePolicy(new iam.PolicyStatement({ actions: ['dynamodb:TransactWriteItems'], resources: [monitors.tableArn, checks.tableArn, incidents.tableArn, aggregates.tableArn] }));
-    worker.addEventSource(new sources.SqsEventSource(checkQueue, { batchSize: 5, reportBatchItemFailures: true }));
+    worker.addEventSource(new sources.SqsEventSource(checkQueue, { batchSize: 1, reportBatchItemFailures: true }));
 
     const dispatcher = new nodejs.NodejsFunction(this, 'CheckDispatcher', {
       ...functionDefaults,
